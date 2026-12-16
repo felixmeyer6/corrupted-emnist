@@ -32,33 +32,37 @@ Of the 129,544 images that passed our checks, 7,948 were exact repeats. We kept 
 
 When we found an intact source elsewhere in the archive, it was already in the rebuilt file. Counting it again would give that letter extra weight. We left **12 cases unresolved** across the five patterns and the padded images (three rectangles, three blends and six noisy images). The rebuilt file cannot tell us the original class frequencies or ordering.
 
-## How we tested our approach
+## Which detector worked best?
 
-We trained two detectors on the same 24,000 unlabelled images. The **autoencoder** compresses each image into 48 numbers and tries to draw it again. A large reconstruction error raises its anomaly score. The **Isolation Forest** looks for unusual combinations of measurements such as border brightness, ink coverage and the fraction of pixels with non-integer values.
+We trained three models on the same 24,000 unlabelled images per run.
 
-Both models rank suspicious images. We used the pixel checks above to decide which changes we could reverse. A high score alone could just mean someone wrote a letter in an unusual way.
+- The **dense autoencoder** compresses an image into 48 numbers. It ranks images by how hard they are to reconstruct.
+- The **convolutional autoencoder** uses the same bottleneck. Its filters learn local patterns such as strokes and curves.
+- **Isolation Forest** looks for rare combinations of four features. We check for fractional pixels, high ink coverage, sharp white patches and large areas of pure white.
 
-### A test where we knew the answers
+We simulated the five changes above. Each run used 100 targets, 100 blend partners and 2,000 controls. We kept shifted copies of test letters out of training. We chose the score cutoffs on separate simulations and froze them for both tests.
 
-We took 100 apparently ordinary images and applied each of the five changes ourselves. Each test included 2,000 additional images as controls. We kept the test handwriting and shifted copies out of detector training. For recovery, we deliberately left the intact originals among more than 120,000 candidates.
+The harder test used smaller rectangles, weaker noise and rounded pixel values. Inversion stayed the same. The table shows mean average precision (AP) across the five changes and three seeds. Higher is better. A random ranking scores about 0.048.
 
-Average precision (AP) measures how well a detector moves altered images to the top of its list. Higher is better. A random ranking here scores about 0.048. The last column counts how often we recovered the original pixels exactly in these **simulations**.
+| Detector | Standard AP | Harder AP |
+| --- | ---: | ---: |
+| Dense autoencoder | 0.611 | 0.276 |
+| Convolutional autoencoder | 0.701 | 0.554 |
+| Isolation Forest | 1.000 | 0.810 |
 
-| Simulated change | Autoencoder AP | Isolation Forest AP | Exact recoveries |
-| --- | ---: | ---: | ---: |
-| Inverted brightness | 0.921 | 1.000 | 100/100 |
-| White rectangle | 0.595 | 0.994 | 100/100 |
-| Added brightness noise | 0.774 | 1.000 | 100/100 |
-| Blended letters | 0.045 | 0.894 | 100/100 |
-| Heavy Gaussian noise | 1.000 | 1.000 | 95/100 |
+**Why did the forest win?** Many changes leave simple traces. Averaging a white pixel and a black pixel gives 127.5. We deliberately gave the forest a feature that catches this. The controls also passed our earlier pixel checks, which may favour the forest.
 
-The biggest difference was on blends. Averaging softens strokes, so the autoencoder could often redraw a blend with little error. The forest had a useful clue in the half-integer pixel values left by averaging. Rounding those pixels could make the task harder.
+Rounding blends removed that clue. The forest's AP on blends fell from 1.000 to 0.054. The convolutional model scored 0.141. It also had a slightly higher pooled ROC AUC on the harder test. The forest still led on mean AP and F1.
 
-Heavy noise was easy to detect but harder to undo. Recovery reduced the root mean squared pixel error from **115.1 to 6.4** on a scale of 0 to 255. These tests measure how well we can find an existing source. We don't know how often the true source was missing in the supplied archive.
+A misplaced stroke could leave all four features unchanged. A model that learns shapes might do better in that case. We cannot rank the detectors by true accuracy on the unlabelled archive.
+
+## How well did recovery work?
+
+We tested recovery separately with the intact originals available among over 120,000 candidates. We found all 100 originals or pairs for each of the first four changes. With heavy Gaussian noise we recovered 95 of 100 exactly. Pixel RMSE fell from 115.6 to 6.3 grey levels. These results depend on having an intact source somewhere in the file.
 
 ## Run it yourself
 
-You'll need the course file `all_imagesfinal.npz`, Python 3.11–3.13 and several GB of RAM. We tested on CPU with Python 3.13 and PyTorch 2.10. The dataset and generated archives stay out of Git.
+You'll need the course file `all_imagesfinal.npz`, Python 3.11–3.13 and several GB of RAM. We tested with Python 3.13 and PyTorch 2.10. The convolutional model uses CUDA or Apple MPS when available and falls back to CPU. The dataset and generated archives stay out of Git.
 
 **Notebook.** Place the archive next to the notebook or in Downloads. Run the cells in order using a kernel with the dependencies below. The notebook includes all the analysis code.
 
@@ -75,7 +79,7 @@ python -m emnist ~/Downloads/all_imagesfinal.npz --out results
 | Output | What to use it for |
 | --- | --- |
 | `results/rebuilt.npz` | Load the rebuilt images from `all_imagesfinal`. Each entry in `origin` points to the corresponding input row. |
-| `results/audit.npz` | Trace an individual image back to its proposed sources and inspect both detector scores. |
+| `results/audit.npz` | Trace an individual image back to its proposed sources and inspect all three detector scores. |
 | `results/report.json` | Read the counts, training losses and simulation results from the CLI. |
 
 <details>
@@ -87,7 +91,7 @@ All indices start at zero. The audit has one entry per input row.
 - `first` points to the first occurrence of an exact ordinary duplicate.
 - `sources` holds up to two source indices. A value of −1 means no source was recorded in that slot.
 - `gap` measures how far ahead the best Gaussian match was of the runner-up. It is not a probability.
-- `scores` contains autoencoder reconstruction error followed by the Isolation Forest anomaly score. Higher values mean greater suspicion.
+- `scores` contains the first run’s three score columns in the order listed by `methods`. Higher values mean greater suspicion.
 
 </details>
 
@@ -100,7 +104,7 @@ Edit the Python modules in [emnist](emnist/) and the narrative in [build_noteboo
 python build_notebook.py
 python -m pip install nbconvert
 python -m ipykernel install --user --name emnist-part2
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=emnist-part2 --ExecutePreprocessor.timeout=300 ThevarajaBaumelouMeyer.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=emnist-part2 --ExecutePreprocessor.timeout=900 ThevarajaBaumelouMeyer.ipynb
 ```
 
 </details>

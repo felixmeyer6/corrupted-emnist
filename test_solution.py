@@ -3,7 +3,46 @@ import unittest
 import numpy as np
 from emnist.detect import signatures, find_boxes
 from emnist.recover import pairs, uniform_match, noisy_match
-from emnist.evaluate import family
+from emnist.evaluate import family, split, inject, thresholds
+from emnist.models import features, dense_ae, conv_ae, reconstruct
+
+
+class DetectionTests(unittest.TestCase):
+    def test_features(self):
+        x = np.zeros((5, 32, 32), dtype='f')
+        x[0, 5, 6] = 127.5
+        x[1] = 10
+        x[2, 8:12, 8:12] = 255
+        x[3, ::2] = 255
+        x[4, 8:15, 8:15] = 255
+        x[4, 7:16, 7:16] = np.maximum(200, x[4, 7:16, 7:16])
+        np.testing.assert_array_equal(features(x), np.vstack([np.eye(4), np.zeros(4)]))
+
+    def test_family_split(self):
+        keys = [i // 2 for i in range(160)]
+        parts = split(keys, np.arange(160), np.random.default_rng(42), n=1, size=24)
+        train, cal, test = [{keys[i] for i in indices} for indices in parts]
+        self.assertEqual(len(cal | test), 44)
+        self.assertFalse(train & (cal | test))
+
+    def test_rounding(self):
+        a = np.zeros((3, 32, 32), dtype='f')
+        for hard in (True, False):
+            q = inject(a, a+255, np.random.default_rng(2), hard)
+            self.assertEqual(q['blend'][0, 0, 0], 128 if hard else 127.5)
+            self.assertEqual(q['box'].shape, a.shape)
+
+    def test_thresholds(self):
+        scores = np.array([[1., 0.], [2., 0.], [3., 1.], [4., 1.]])
+        cuts = thresholds(scores, np.array([0, 0, 1, 1]))
+        np.testing.assert_allclose(cuts, [2.5, .5])
+
+    def test_autoencoders(self):
+        x = np.zeros((2, 32, 32), dtype='f')
+        for model in (dense_ae(), conv_ae()):
+            result = reconstruct(model, x)
+            self.assertEqual(result.shape, x.shape)
+            self.assertTrue(((0 <= result) & (result <= 255)).all())
 
 
 class RecoveryTests(unittest.TestCase):

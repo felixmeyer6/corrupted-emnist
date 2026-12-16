@@ -1,8 +1,8 @@
 """Controlled injections using only images from the supplied archive."""
 from hashlib import blake2b
 import numpy as np
-from sklearn.metrics import average_precision_score, roc_auc_score
-from .models import fit, score
+from sklearn.metrics import average_precision_score, roc_auc_score, precision_recall_curve
+from .models import METHODS, fit, score
 from .recover import noisy_match, pairs, uniform_match
 from .detect import find_boxes
 
@@ -16,45 +16,75 @@ def family(image):
     return bytes(patch.shape) + blake2b(patch.tobytes(), digest_size=16).digest()
 
 
-def experiment(x, base, seed=26):
-    rng = np.random.default_rng(seed)
-    keys = [family(row) for row in x]
-    held = {keys[i] for i in rng.choice(base, 2400, replace=False)}
-    pool = np.array([i for i, key in enumerate(keys) if key not in held])
-    train = rng.choice(pool, 24000, replace=False)
-    models = fit(x, train, seed)
-    scores = score(models, x)
-    controls = np.array([i for i in base if keys[i] in held])
-    rng.shuffle(controls)
-    n = 100
-    ids = controls[:n]
-    other = controls[n:2*n]
-    ref = x[ids]
+def split(keys, base, rng, n=100, size=24000):
+    # One row per test family. Exclude all shifted copies from training.
+    unique = {}
+    for i in rng.permutation(base):
+        unique.setdefault(keys[i], i)
+    held = rng.choice(list(unique.values()), 44*n, replace=False)
+    excluded = {keys[i] for i in held}
+    pool = [i for i, key in enumerate(keys) if key not in excluded]
+    return rng.choice(pool, size, replace=False), held[:22*n], held[22*n:]
+
+
+def inject(ref, partners, rng, hard=False):
     box = ref.copy()
     for row in box:
-        h, w = rng.integers(7, 15, 2)
+        h, w = rng.integers(3, 7, 2) if hard else rng.integers(7, 15, 2)
         r, c = rng.integers([33-h, 33-w])
         row[r:r+h, c:c+w] = 255
-    injected = {
-        'negative': 255-ref,
-        'box': box,
-        'uniform': np.minimum(255, ref+rng.integers(5, 95, ref.shape)),
-        'blend': (ref+x[other])/2,
-        'gaussian': np.clip(ref+rng.normal(0, 200, ref.shape), 0, 255),
-    }
+    noise = rng.integers(0 if hard else 5, 30 if hard else 95, ref.shape)
+    gaussian = np.clip(ref + rng.normal(0, 40 if hard else 200, ref.shape), 0, 255)
+    blend = (ref + partners) / 2
+    return dict(negative=255-ref, box=box, uniform=np.minimum(255, ref+noise).astype('f'),
+                blend=blend.round() if hard else blend,
+                gaussian=(gaussian.round() if hard else gaussian).astype('f'))
+
+
+def thresholds(scores, truth):
+    cuts = []
+    for col in scores.T:
+        p, r, t = precision_recall_curve(truth, col)
+        f1 = 2*p*r / np.maximum(p+r, 1e-12)
+        i = f1[:-1].argmax()
+        cuts.append(float(t[i] if i == 0 else (t[i]+t[i-1])/2))
+    return cuts
+
+
+def benchmark(models, controls, changes, cuts=None):
+    data = np.concatenate([controls, *changes.values()])
+    values = score(models, data)
+    truth = np.arange(len(data)) >= len(controls)
+    if cuts is None:
+        return thresholds(values, truth)
+    results = {}
+    for name, col, cut in zip(METHODS, values.T, cuts):
+        pred = col >= cut
+        tp = (truth & pred).sum()
+        precision = tp / max(1, pred.sum())
+        recall = tp / truth.sum()
+        by_kind = {}
+        parts = np.split(col[len(controls):], len(changes))
+        for kind, positive in zip(changes, parts):
+            pair = np.r_[col[:len(controls)], positive]
+            by_kind[kind] = float(average_precision_score(
+                np.arange(len(pair)) >= len(controls), pair))
+        results[name] = dict(AP=float(np.mean(list(by_kind.values()))), by_kind=by_kind,
+                             AUC=float(roc_auc_score(truth, col)), precision=float(precision),
+                             recall=float(recall), accuracy=float((pred == truth).mean()),
+                             F1=float(2*tp / (truth.sum()+pred.sum())))
+    return results
+
+
+def recovery_metrics(x, base, ids, other, injected):
+    ref = x[ids]
+    n = len(ids)
     # The full reference bank contains each true source among competing images.
     b = x[base].reshape(len(base), -1)
-    controls_score = scores[controls[2*n:2*n+2000]]
     rows = {}
     for kind, values in injected.items():
         q = values.astype('f')
-        s = score(models, q)
-        truth = np.r_[np.zeros(len(controls_score)), np.ones(n)]
-        ranks = np.vstack([controls_score, s])
         metrics = {}
-        for j, name in enumerate(['AE', 'IF']):
-            metrics[name+'_AUC'] = roc_auc_score(truth, ranks[:, j])
-            metrics[name+'_AP'] = average_precision_score(truth, ranks[:, j])
         flat = q.reshape(n, -1)
         if kind == 'negative':
             result = 255-q
@@ -85,4 +115,27 @@ def experiment(x, base, seed=26):
         metrics['RMSE_in'] = np.sqrt(np.mean((q-ref)**2))
         metrics['RMSE_out'] = np.sqrt(error.mean())
         rows[kind] = {k: float(v) for k, v in metrics.items()}
-    return scores, rows, models[-1], len(set(keys[i] for i in base))
+    return rows
+
+
+def experiment(x, base):
+    keys = [family(row) for row in x]
+    runs = []
+    for seed in (26, 27, 28):
+        rng = np.random.default_rng(seed)
+        train, calibration, test = split(keys, base, rng)
+        models, losses, seconds = fit(x[train], seed)
+        cal = inject(x[calibration[:100]], x[calibration[100:200]], rng)
+        cuts = benchmark(models, x[calibration[200:]], cal)
+        ids, other = test[:100], test[100:200]
+        run = dict(seed=seed, losses=losses, seconds=seconds, cuts=cuts)
+        for setting in ('standard', 'hard'):
+            changes = inject(x[ids], x[other], rng, hard=setting == 'hard')
+            run[setting] = benchmark(models, x[test[200:]], changes, cuts)
+            if seed == 26 and setting == 'standard':
+                first_models = models
+                archive_scores = score(models, x)
+                recovery = recovery_metrics(x, base, ids, other, changes)
+                examples = np.stack([a[0] for a in changes.values()])
+        runs.append(run)
+    return archive_scores, dict(methods=METHODS, runs=runs, recovery=recovery), first_models, examples

@@ -18,13 +18,13 @@ def main():
     x = load(args.archive)
     labels, first, base, sources, gap = recover(x)
     clean, origin = rebuild(x, labels, base, sources)
-    scores, metrics, losses, families = experiment(x, base)
+    scores, report, _, _ = experiment(x, base)
     np.savez_compressed(out/'rebuilt.npz', all_imagesfinal=clean, origin=origin)
     np.savez_compressed(out/'audit.npz', labels=labels, first=first, sources=sources,
-                        gap=gap, scores=scores)
-    report = dict(counts={k: int((labels == k).sum()) for k in np.unique(labels)},
+                        gap=gap, scores=scores, methods=report['methods'])
+    report.update(counts={k: int((labels == k).sum()) for k in np.unique(labels)},
                   exact_repeats=int((first != np.arange(len(x))).sum()),
-                  families=families, rebuilt=len(clean), metrics=metrics, losses=losses)
+                  rebuilt=len(clean))
     summary = json.dumps(report, indent=2)
     (out/'report.json').write_text(summary+'\n')
     print(summary)

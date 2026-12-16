@@ -1,50 +1,95 @@
-"""Two independent unsupervised scores fitted to the same unlabelled sample."""
+"""Three detectors fitted on the same unlabelled rows."""
+from time import perf_counter
 import numpy as np
+from scipy.ndimage import minimum_filter, maximum_filter1d
+from sklearn.ensemble import IsolationForest
 import torch
 from torch import nn
-from sklearn.ensemble import IsolationForest
+
+METHODS = ('Dense AE', 'Conv AE', 'Isolation Forest')
 
 
 def features(x):
-    rim = np.concatenate([x[:, 0], x[:, -1], x[:, 1:-1, 0], x[:, 1:-1, -1]], 1)
-    edges = np.abs(np.diff(x, axis=1))
-    return np.column_stack([x.mean((1, 2)), x.std((1, 2)), rim.mean(1), rim.std(1),
-                            (x == 255).mean((1, 2)), (x > 0).mean((1, 2)),
-                            (x % 1 != 0).mean((1, 2)), edges.mean((1, 2)),
-                            edges.max((1, 2)), (edges > 245).mean((1, 2))])
+    """Four indicators measured before rescaling or rounding the input."""
+    white = minimum_filter(x == 255, (1, 3, 3), mode='constant')[:, 1:-1, 1:-1]
+    # Require a drop of more than 96 along a complete side of a white square.
+    horizontal = maximum_filter1d(x, 3, axis=2)[:, :, 1:-1] < 159
+    vertical = maximum_filter1d(x, 3, axis=1)[:, 1:-1, :] < 159
+    edge = np.zeros_like(white)
+    edge[:, 1:] |= horizontal[:, :-3]
+    edge[:, :-1] |= horizontal[:, 3:]
+    edge[:, :, 1:] |= vertical[:, :, :-3]
+    edge[:, :, :-1] |= vertical[:, :, 3:]
+    return np.column_stack([(x != np.floor(x)).any((1, 2)),
+                            (x > 0).mean((1, 2)) > .5,
+                            (white & edge).any((1, 2)),
+                            (x == 255).mean((1, 2)) > .25]).astype('f')
 
 
-def fit(x, train, seed=26):
-    torch.manual_seed(seed)
+def dense_ae():
+    return nn.Sequential(
+        nn.Flatten(), nn.Linear(1024, 256), nn.ReLU(), nn.Linear(256, 48), nn.ReLU(),
+        nn.Linear(48, 256), nn.ReLU(), nn.Linear(256, 1024), nn.Unflatten(1, (1, 32, 32)))
+
+
+def conv_ae():
+    return nn.Sequential(
+        nn.Conv2d(1, 16, 4, 2, 1), nn.ReLU(), nn.Conv2d(16, 32, 4, 2, 1), nn.ReLU(),
+        nn.Conv2d(32, 64, 4, 2, 1), nn.ReLU(), nn.Flatten(), nn.Linear(1024, 48),
+        nn.Linear(48, 1024), nn.ReLU(), nn.Unflatten(1, (64, 4, 4)),
+        nn.ConvTranspose2d(64, 32, 4, 2, 1), nn.ReLU(),
+        nn.ConvTranspose2d(32, 16, 4, 2, 1), nn.ReLU(),
+        nn.ConvTranspose2d(16, 1, 4, 2, 1))
+
+
+def fit(images, seed):
     torch.set_num_threads(4)
+    device = 'cuda' if torch.cuda.is_available() else (
+        'mps' if torch.backends.mps.is_available() else 'cpu')
+    networks, curves, times = [], {}, {}
+    for name, make, lr in zip(METHODS[:2], (dense_ae, conv_ae), (.002, .001)):
+        start = perf_counter()
+        torch.manual_seed(seed)
+        target = device if make is conv_ae else 'cpu'
+        net = make().to(target)
+        data = torch.from_numpy(images[:, None] / 255).float().to(target)
+        opt = torch.optim.Adam(net.parameters(), lr=lr)
+        curves[name] = []
+        for _ in range(8):
+            total = torch.zeros((), device=target)
+            for idx in torch.randperm(len(data)).split(256):
+                batch = data[idx.to(target)]
+                logits = net(batch)
+                if make is dense_ae:
+                    loss = (logits.sigmoid() - batch).square().mean()
+                else:
+                    loss = nn.functional.binary_cross_entropy_with_logits(logits, batch)
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+                total += loss.detach() * len(idx)
+            curves[name].append(total.item() / len(data))
+        networks.append(net.eval())
+        times[name] = perf_counter() - start
+    start = perf_counter()
     forest = IsolationForest(n_estimators=120, max_samples=1024, random_state=seed)
-    forest.fit(features(x[train]))
-    net = nn.Sequential(nn.Flatten(), nn.Linear(1024, 256), nn.ReLU(),
-                        nn.Linear(256, 48), nn.ReLU(), nn.Linear(48, 256),
-                        nn.ReLU(), nn.Linear(256, 1024), nn.Sigmoid())
-    optimizer = torch.optim.Adam(net.parameters(), lr=.002)
-    data = torch.from_numpy(x[train]).float() / 255
-    losses = []
-    for _ in range(8):
-        total = 0.
-        for ix in torch.randperm(len(data)).split(256):
-            batch = data[ix]
-            loss = (net(batch) - batch.flatten(1)).square().mean()
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-            total += loss.item() * len(ix)
-        losses.append(total / len(data))
-    return net.eval(), forest, losses
+    forest.fit(features(images))
+    times[METHODS[2]] = perf_counter() - start
+    return (networks, forest), curves, times
 
 
 @torch.inference_mode()
-def score(models, x):
-    net, forest, _ = models
-    errors, stats = [], []
-    for i in range(0, len(x), 2048):
-        batch = x[i:i+2048]
-        t = torch.from_numpy(batch).float() / 255
-        errors.append((net(t) - t.flatten(1)).square().mean(1).numpy())
-        stats.append(features(batch))
-    return np.column_stack([np.concatenate(errors), -forest.score_samples(np.vstack(stats))])
+def reconstruct(net, images):
+    t = torch.from_numpy(images[:, None] / 255).float().to(next(net.parameters()).device)
+    return net(t).sigmoid()[:, 0].cpu().numpy() * 255
+
+
+def score(models, images):
+    networks, forest = models
+    rows = []
+    for i in range(0, len(images), 512):
+        batch = images[i:i+512]
+        errors = [((reconstruct(net, batch) - batch)**2).mean((1, 2)) for net in networks]
+        rows.append(np.column_stack([*errors, features(batch)]))
+    values = np.vstack(rows)
+    return np.column_stack([values[:, :2], -forest.score_samples(values[:, 2:])])
