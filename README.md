@@ -1,6 +1,6 @@
 # Corrupted EMNIST · Part 2
 
-The pre-run [notebook](Part2.ipynb) contains the investigation, figures, executable code and AI disclosure. It can run independently of this repository. For the course submission, rename it with the concatenated group surnames. The input archive, model cache and generated data stay outside Git.
+The pre-run [notebook](ThevarajaBaumelouMeyer.ipynb) contains the investigation, figures, executable code and AI disclosure. It can run independently of this repository. The input archive, model cache and generated data stay outside Git.
 
 ## Run locally
 
@@ -39,7 +39,7 @@ Edit the functions in `emnist/` and the narrative in `build_notebook.py`. The ge
 python build_notebook.py
 python -m pip install nbconvert
 python -m ipykernel install --user --name emnist-part2
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=emnist-part2 --ExecutePreprocessor.timeout=300 Part2.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=emnist-part2 --ExecutePreprocessor.timeout=300 ThevarajaBaumelouMeyer.ipynb
 ```
 
 ## Assistance and sources
