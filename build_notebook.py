@@ -226,5 +226,7 @@ md("""## Conclusion
 
 The forest was our best detector on average precision for these simulations. Its strength was how closely the four features matched the changes we found. Rounding the blends exposed the cost of relying on those clues.
 
-Repeated letters made recovery possible. We recovered 95 of 100 heavily noisy images exactly when we knew the sources were available. On the supplied file we have no such guarantee. We would next test how well a denoising model can restore a letter after removing all copies of its source.""")
+Repeated letters made recovery possible. We recovered 95 of 100 heavily noisy images exactly when we knew the sources were available. On the supplied file we have no such guarantee. We would next test how well a denoising model can restore a letter after removing all copies of its source.
+
+We believe a few carefully chosen features can be enough to reverse-engineer the simple manipulations used in this exercise. In real-world images, it is much harder to anticipate every type of anomaly. For instance, a misplaced stroke could leave all four of our features unchanged. A convolutional autoencoder may be better suited to detecting such anomalies because it can learn how strokes usually fit together.""")
 nb.write(book, 'ThevarajaBaumelouMeyer.ipynb')
