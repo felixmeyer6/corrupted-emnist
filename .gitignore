@@ -1,0 +1,6 @@
+tmp/
+__pycache__/
+*.npz
+results/
+.ipynb_checkpoints/
+.venv/
