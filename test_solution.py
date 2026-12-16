@@ -1,4 +1,4 @@
-"""Small deterministic tests without the course archive or decoder download."""
+"""Small deterministic tests without the course archive."""
 import unittest
 import numpy as np
 from emnist.detect import signatures, find_boxes
