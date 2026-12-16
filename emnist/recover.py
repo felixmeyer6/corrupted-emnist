@@ -16,6 +16,7 @@ def pairs(q, b):
         loc = np.searchsorted(sorted_keys, needed).clip(max=len(b)-1)
         for j in np.flatnonzero(sorted_keys[loc] == needed):
             k = order[loc[j]]
+            # Different images can share a fingerprint. Check every pixel.
             if np.array_equal(b[j] + b[k], 2*q[i]):
                 result[i] = j, k
                 break
@@ -26,7 +27,7 @@ def noisy_match(q, b, sigma=200):
     """Negative log likelihood, including probability mass at each clip limit."""
     mid = ((q > 0) & (q < 255)).astype('f')
     cost = (mid @ (b*b).T - 2*(mid*q) @ b.T) / (2*sigma**2)
-    # Tabulate tail costs once per possible source intensity.
+    # Clipping maps an entire Gaussian tail to 0 or 255.
     tails = -log_ndtr(-np.arange(256, dtype='f')/sigma)
     u = b.astype('uint8')
     cost += (q == 0).astype('f') @ tails[u].T
@@ -37,6 +38,7 @@ def noisy_match(q, b, sigma=200):
 
 
 def uniform_match(q, b):
+    # Start with the midpoint of the noise range, (5 + 94) / 2.
     centered = np.where(q == 255, 255, q - 49.5)
     closest = ((b*b).sum(1) - 2*centered @ b.T).argmin(1)
     for i, j in enumerate(closest):

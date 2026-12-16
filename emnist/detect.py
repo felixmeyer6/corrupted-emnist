@@ -17,6 +17,7 @@ def signatures(x):
     for start in range(0, len(x), 2048):
         batch = x[start:start+2048]
         y = labels[start:start+2048]
+        # Averaging two integer pixels can only give whole or half values.
         half = (batch != np.floor(batch)).any((1, 2))
         continuous = (2*batch != np.floor(2*batch)).any((1, 2))
         y[half] = 'blend'
@@ -36,7 +37,7 @@ def signatures(x):
 
 
 def first_indices(x, labels):
-    # Only ordinary candidates are integer valued. Keep the first occurrence.
+    # Ordinary candidates have integer pixels, so byte keys are lossless.
     lookup = {}
     first = np.arange(len(x))
     for i in np.flatnonzero(labels == 'ordinary'):
@@ -51,6 +52,7 @@ def find_boxes(x, candidates):
     b = a.reshape(len(a), -1).astype('f')
     q = b[possible]
     valid = (q < 255).astype('f')
+    # Ignore white pixels and drop the query-only term in squared distance.
     dist = valid @ (b*b).T - 2*(valid*q) @ b.T
     dist[np.arange(len(q)), possible] = np.inf
     matches = {}

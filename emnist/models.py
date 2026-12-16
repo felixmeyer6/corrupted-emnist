@@ -35,6 +35,7 @@ def dense_ae():
 def conv_ae():
     return nn.Sequential(
         nn.Conv2d(1, 16, 4, 2, 1), nn.ReLU(), nn.Conv2d(16, 32, 4, 2, 1), nn.ReLU(),
+        # Compress the 64 × 4 × 4 maps to 48 values, as in the dense AE.
         nn.Conv2d(32, 64, 4, 2, 1), nn.ReLU(), nn.Flatten(), nn.Linear(1024, 48),
         nn.Linear(48, 1024), nn.ReLU(), nn.Unflatten(1, (64, 4, 4)),
         nn.ConvTranspose2d(64, 32, 4, 2, 1), nn.ReLU(),
@@ -92,4 +93,5 @@ def score(models, images):
         errors = [((reconstruct(net, batch) - batch)**2).mean((1, 2)) for net in networks]
         rows.append(np.column_stack([*errors, features(batch)]))
     values = np.vstack(rows)
+    # Flip the forest score so larger values mean more anomalous for all three.
     return np.column_stack([values[:, :2], -forest.score_samples(values[:, 2:])])

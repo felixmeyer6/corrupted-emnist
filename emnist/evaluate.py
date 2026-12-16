@@ -21,6 +21,7 @@ def split(keys, base, rng, n=100, size=24000):
     unique = {}
     for i in rng.permutation(base):
         unique.setdefault(keys[i], i)
+    # Each split needs n targets, n blend partners and 20n controls.
     held = rng.choice(list(unique.values()), 44*n, replace=False)
     excluded = {keys[i] for i in held}
     pool = [i for i, key in enumerate(keys) if key not in excluded]
@@ -63,6 +64,7 @@ def benchmark(models, controls, changes, cuts=None):
         tp = (truth & pred).sum()
         precision = tp / max(1, pred.sum())
         recall = tp / truth.sum()
+        # Reuse the same controls for each corruption to keep AP comparable.
         by_kind = {}
         parts = np.split(col[len(controls):], len(changes))
         for kind, positive in zip(changes, parts):
@@ -126,6 +128,7 @@ def experiment(x, base):
         train, calibration, test = split(keys, base, rng)
         models, losses, seconds = fit(x[train], seed)
         cal = inject(x[calibration[:100]], x[calibration[100:200]], rng)
+        # Calibrate once and keep the same cutoffs for the harder test.
         cuts = benchmark(models, x[calibration[200:]], cal)
         ids, other = test[:100], test[100:200]
         run = dict(seed=seed, losses=losses, seconds=seconds, cuts=cuts)
