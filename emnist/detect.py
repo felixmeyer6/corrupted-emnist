@@ -30,7 +30,9 @@ def signatures(x):
         y[padded & ((batch == 255).sum((1, 2)) > 400)] = 'padded_negative'
         blocks = batch[:, 0:1, ::4].repeat(4, axis=2)
         tiled = (batch[:, :4] == blocks).all((1, 2))
-        y[tiled & (batch[:, 4:].max((1, 2)) < 230)] = 'tile'
+        peaks = batch[tiled, 4:].reshape(-1, 2, 14, 2, 16).max((2, 4))
+        tiled[tiled] = ((peaks >= 150) & (peaks < 230)).all((1, 2))
+        y[tiled] = 'tile'
         y[((batch == 0) | (batch == 255)).all((1, 2))] = 'qr'
     return labels
 
