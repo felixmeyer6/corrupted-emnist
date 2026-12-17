@@ -26,7 +26,7 @@ We were given a dataset of 131,057 images of handwritten characters (32 × 32 pi
 
 The objective is twofold: identify corrupted images by comparing two autoencoder architectures and an Isolation Forest, and try to recover the original images by leveraging redundancies in the dataset.
 
-For this group project, we used OpenAI Codex through T3 Code. Under our supervision, the agent contributed to the implementation, suggested methodological approaches, ran experiments and helped write the analysis.
+For this group project, we used OpenAI Codex through T3 Code. Under our supervision, the agent contributed to the implementation, suggested methodological approaches, ran experiments and helped write the analysis. We then used Anthropic's Claude Code to check the notebook against the assignment, which led us to restore the hidden-picture section (Section 7) and add Section 8. The decoder used in Section 7 is OpenAI's public DALL·E decoder; its source is credited there.
 
 To run the notebook, place `all_imagesfinal.npz` in the same directory as the notebook or in Downloads. We used Python 3.13 with NumPy, SciPy, scikit-learn, Matplotlib and PyTorch. All indices are zero-based.""")
 module('detect')
@@ -61,11 +61,11 @@ Interestingly, the first 2,000 and last 1,000 images all have an exact duplicate
 
 Another interesting observation is that while most images have a black background and integer pixel values, some contain fractional values such as 127.5. This could for instance result from averaging two images: (255 + 0)/2 = 127.5. We can verify this hypothesis pixel by pixel.
 
-We also observe images with white backgrounds, brighter backgrounds and more irregular fractional values. Based on these observations, we define a first set of groups. We isolate an additional 257 outliers with either exclusively binary pixel values or dense, dim interiors. These heuristics are specific to the dataset we were given.""")
+We also observe images with white backgrounds, brighter backgrounds and more irregular fractional values. Based on these observations, we define a first set of groups. We isolate an additional 257 outliers: one image with exclusively binary pixel values and 256 dense, dim images whose top four rows look like a barcode. They are neither letters nor corrupted letters: Section 7 shows that they hide a picture. These heuristics are specific to the dataset we were given.""")
 code("""initial = signatures(x)
 print(Counter(initial.tolist()))
 gallery({k: x[np.flatnonzero(initial == k)[:8]] for k in
-         ['ordinary','negative','uniform','gaussian','blend']})
+         ['ordinary','negative','uniform','gaussian','blend','qr','tile']})
 noisy_border = x[initial == 'gaussian', 0].ravel()
 print('Continuous group, top row fractions at 0 and 255',
       (noisy_border == 0).mean(), (noisy_border == 255).mean())""")
@@ -198,7 +198,7 @@ md("""### Where do the models disagree on the supplied file?
 We use the first run's thresholds. For each model we show five handwriting candidates it flagged that at least one other model missed. We cannot tell which model was right from these scores alone.""")
 code("""flags = scores >= runs[0]['cuts']
 print('Images flagged', dict(zip(METHODS, flags.sum(0).tolist())))
-disagreement = ~flags.all(1) & (labels != 'other')
+disagreement = ~flags.all(1) & ~np.isin(labels, ['other', 'qr', 'tile'])
 choices = {}
 for j, method in enumerate(METHODS):
     idx = np.flatnonzero(disagreement & flags[:, j])
@@ -227,11 +227,59 @@ md("""We could explain 245 of the 248 suspected blends exactly. We also found 24
 The last two rows above show the 12 cases we left unresolved. These were three blends, three white rectangles and six noisy images with padding.
 
 Why does the rebuilt file have **121,599 images**? We started with 129,544 images that passed our checks, removed 7,948 exact repeats and added the three letters we inverted inside their padding. When we recovered a letter by finding it elsewhere in the file, we already had that copy. Adding it again would give it extra weight.""")
+md("""## 7) Super bonus: what is hidden?
+
+The 257 images we set aside in Section 1 are not handwriting.
+
+**A QR code.** Row 50,000 contains only the values 0 and 255. It is a 29 × 29 QR code with its white margin cropped. Once we pad it back, a standard reader (`zxing-cpp`) decodes a URL: OpenAI's public DALL·E discrete VAE decoder, `https://cdn.openai.com/dall-e/decoder.pkl`.
+
+**256 numbered tiles.** The other 256 images share a layout. Their top four rows are eight blocks of 4 pixels, which we read as eight bits: reading them most significant first gives every number from 0 to 255 exactly once, so the header is an index. Below the header, each tile holds a 2 × 2 arrangement of 14 × 16 patches, and only ten distinct patches occur in the whole set: they are the digits 0–9, which we transcribed by eye. Each tile therefore carries a four-digit number, always below 8,192.
+
+**Putting it together.** The DALL·E dVAE has a codebook of exactly 8,192 tokens and decodes a 16 × 16 grid of tokens into a 128 × 128 RGB image. Ordering the tiles by their index and placing their numbers row by row gives such a grid. Feeding it to the decoder reveals the picture.
+
+The decoder (167 MiB) is downloaded on first run, checked against a pinned SHA-256 and loaded with PyTorch's restricted `weights_only` loader. We reimplemented only its forward pass, following [dall_e/decoder.py](https://github.com/openai/DALL-E/blob/master/dall_e/decoder.py) and [dall_e/utils.py](https://github.com/openai/DALL-E/blob/master/dall_e/utils.py). This is the only part of the notebook that needs a network connection; it uses no EMNIST data.""")
+module('bonus')
+code("""import os
+qr_id, = np.flatnonzero(labels == 'qr')
+try:
+    print('QR row', qr_id, '->', read_qr(x[qr_id]))
+except ImportError:
+    print('Install zxing-cpp to scan the QR code in row', qr_id)
+tiles = x[labels == 'tile']
+templates, grid = read_tiles(tiles)
+gallery({'QR + tiles': np.concatenate([x[[qr_id]], tiles[:7]])})
+gallery({'Patches': templates}, 10)
+print('Digits read on the ten patches above:', *[9, 7, 4, 1, 8, 5, 0, 3, 2, 6])
+print('Token grid', grid.shape, 'range', grid.min(), grid.max())
+print(grid[:4, :8])""")
+code("""from PIL import Image
+cache = Path(os.environ.get('EMNIST_DECODER', Path.home()/'.cache/emnist/decoder.pkl'))
+picture = decode(grid, cache)
+Image.fromarray(picture).save(out/'bonus.png')
+plt.figure(figsize=(4, 4))
+plt.imshow(picture)
+plt.axis('off')
+plt.show()""")
+md("""The decoded picture is a cat wearing a Santa hat. The reasoning chain was: binary image → QR code → a token decoder with 8,192 codes → 256 indexed tiles holding numbers below 8,192 → a 16 × 16 token grid. The step we are least sure of is the digit transcription, which we did by eye; a wrong mapping would almost certainly produce noise rather than a coherent picture, so the result itself is a check.""")
+md("""## 8) What we tried, and what we could have tried
+
+**What we tried first.** Our first detector was a single dense autoencoder scored by its mean reconstruction error. It ranked the heavily noisy images well but missed most blends and small white rectangles: an average of two letters is smooth and is reconstructed with low error, and a small rectangle barely moves the mean. This is why we added (i) a second, convolutional architecture, (ii) the edge term in the score and (iii) trimming the 4% highest losses per batch after warm-up. For the Isolation Forest, our first white-patch feature also fired on thick pen strokes, hence the edge constraint. Pixel-exact duplicate search turned out to be the most powerful tool for understanding the corruptions, more than any learned model.
+
+**What we could have tried.**
+
+- A **VAE**, scoring images by the negative ELBO rather than by the reconstruction error alone; the KL term could flag images whose code is far from the prior.
+- **Contrastive representations** (SimCLR-style, with shifts and small elastic deformations as augmentations), then a k-nearest-neighbour distance in embedding space as the anomaly score. This would not rely on our handcrafted features.
+- A **diffusion model** as a denoiser and inpainter, to recover images whose intact source is *not* in the file (white rectangles and Gaussian noise). Our recovery only works because the sources are present; the honest test would remove every copy of each source before searching.
+- **Ensembling** the detectors (e.g. rank averaging), since the forest and the autoencoders fail on different corruptions.
+
+**What we observe overall.** Simple, carefully chosen statistics expose the synthetic corruptions of this exercise, while learned models are more robust when those statistics are removed (rounded blends). Redundancy in the data is what made exact recovery possible.""")
 md("""## Conclusion
 
 Isolation Forest won on the standard test. Both tuned autoencoders ranked anomalies better on average on the harder test. We designed the four features around the changes we found. Rounding the blends exposed the cost of relying on those clues.
 
 Repeated letters made recovery possible. We recovered 92 of 100 heavily noisy images exactly when we knew the sources were available. On the supplied file we have no such guarantee. We would next test how well a denoising model can restore a letter after removing all copies of its source.
+
+Finally, the 257 images that fitted none of the corruptions were a hidden message: a QR code pointing to the DALL·E decoder and 256 numbered tiles encoding the token grid of a picture of a cat in a Santa hat (Section 7).
 
 We believe a few carefully chosen features can be enough to reverse-engineer the simple manipulations used in this exercise. In real-world images, it is much harder to anticipate every type of anomaly. For instance, a misplaced stroke could leave all four of our features unchanged. A convolutional autoencoder may be better suited to detecting such anomalies because it can learn how strokes usually fit together.""")
 nb.write(book, 'ThevarajaBaumelouMeyer.ipynb')

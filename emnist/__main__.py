@@ -6,12 +6,15 @@ import numpy as np
 from .detect import load
 from .recover import recover, rebuild
 from .evaluate import experiment
+from .bonus import read_qr, read_tiles, decode
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path)
     parser.add_argument('--out', type=Path, default=Path('results'))
+    parser.add_argument('--bonus', action='store_true', help='Decode the hidden picture (downloads a 167 MiB decoder)')
+    parser.add_argument('--decoder', type=Path, default=Path.home()/'.cache/emnist/decoder.pkl')
     args = parser.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -25,6 +28,11 @@ def main():
     report.update(counts={k: int((labels == k).sum()) for k in np.unique(labels)},
                   exact_repeats=int((first != np.arange(len(x))).sum()),
                   rebuilt=len(clean))
+    if args.bonus:
+        from PIL import Image
+        report['qr'] = read_qr(x[labels == 'qr'][0])
+        _, grid = read_tiles(x[labels == 'tile'])
+        Image.fromarray(decode(grid, args.decoder)).save(out/'bonus.png')
     summary = json.dumps(report, indent=2)
     (out/'report.json').write_text(summary+'\n')
     print(summary)
