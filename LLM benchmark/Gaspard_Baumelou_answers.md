@@ -5,6 +5,7 @@
 
 ## Utilisation d'une IA
 
+J'ai utilisé Claude (Anthropic) comme assistant pour cette partie : conseils sur le choix des modèles adaptés à ma machine, aide à la rédaction de certains prompts personnels, et un script PowerShell qui envoie les prompts au serveur local de LM Studio (une requête indépendante par prompt, sans system prompt) et enregistre les réponses et les tokens/s. J'ai installé, configuré et exécuté les modèles sur ma machine, et j'ai noté les réponses moi-même ; Claude m'a aussi aidé à vérifier mes notes. Les codes des tâches 6 ont été exécutés et testés sur ma machine.
 
 ## Machine
 
