@@ -26,7 +26,7 @@ We were given a dataset of 131,057 images of handwritten characters (32 × 32 pi
 
 The objective is twofold: identify corrupted images by comparing two autoencoder architectures and an Isolation Forest, and try to recover the original images by leveraging redundancies in the dataset.
 
-For this group project, we used OpenAI Codex through T3 Code. Under our supervision, the agent contributed to the implementation, suggested methodological approaches, ran experiments and helped write the analysis. We then used Anthropic's Claude Code to check the notebook against the assignment, which led us to restore the hidden-picture section (Section 7) and add Section 8. The decoder used in Section 7 is OpenAI's public DALL·E decoder; its source is credited there.
+For this group project, we used OpenAI Codex through T3 Code. Under our supervision, the agent contributed to the implementation, suggested methodological approaches, ran experiments and helped write the analysis. The decoder used in Section 7 is OpenAI's public DALL·E decoder; its source is credited there.
 
 To run the notebook, place `all_imagesfinal.npz` in the same directory as the notebook or in Downloads. We used Python 3.13 with NumPy, SciPy, scikit-learn, Matplotlib and PyTorch. All indices are zero-based.""")
 module('detect')
