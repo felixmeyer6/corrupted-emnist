@@ -24,7 +24,7 @@ We found five main patterns. The counts below come from inspecting the supplied 
 | Two letters superimposed | 248 | We verified 245 pairs by averaging the two source images. |
 | Heavy noise obscuring the letter | 265 | We ranked possible sources by how likely they were to produce the noisy pixels. These matches are estimates. |
 
-We also found nine images with black padding. We inverted the interior of three and left six noisy ones unresolved. Another 257 outliers didn't fit the main patterns, so we set them aside.
+We also found nine images with black padding. We inverted the interior of three and left six noisy ones unresolved. Another 257 images didn't fit the main patterns: they are the hidden message (see below).
 
 ### Why the rebuilt file is smaller
 
@@ -49,7 +49,7 @@ The harder test used smaller rectangles, weaker noise and rounded pixel values. 
 | Detector | Standard AP | Harder AP |
 | --- | ---: | ---: |
 | Dense autoencoder (tuned) | 0.896 | 0.856 |
-| Convolutional autoencoder (tuned) | 0.903 | 0.846 |
+| Convolutional autoencoder (tuned) | 0.904 | 0.846 |
 | Isolation Forest | 1.000 | 0.811 |
 
 **Why did the forest win the standard test?** Many changes leave simple traces. Averaging a white pixel and a black pixel gives 127.5. We deliberately gave the forest a feature that catches this. The controls also passed our earlier pixel checks, which may favour the forest.
@@ -64,6 +64,10 @@ A misplaced stroke could leave all four features unchanged. A model that learns 
 
 We tested recovery separately with the intact originals available among over 120,000 candidates. We found all 100 originals or pairs for each of the first four changes. With heavy Gaussian noise we recovered 92 of 100 exactly. Pixel RMSE fell from 115.0 to 9.2 grey levels. These results depend on having an intact source somewhere in the file.
 
+## What is hidden?
+
+One of the 257 leftover images (row 50,000) is a QR code pointing to OpenAI's public [DALL·E decoder](https://cdn.openai.com/dall-e/decoder.pkl). The other 256 are tiles with an 8-bit index in their top rows and four handwritten-style digits below it. Ordering the tiles by index gives a 16 × 16 grid of numbers below 8,192, which is exactly the token grid the DALL·E decoder expects. Decoding it reveals a cat wearing a Santa hat. See Section 7 of the notebook.
+
 ## Run it yourself
 
 You'll need the course file `all_imagesfinal.npz`, Python 3.11–3.13 and several GB of RAM. We tested with Python 3.13 and PyTorch 2.10. The convolutional model uses CUDA or Apple MPS when available and falls back to CPU. The dataset and generated archives stay out of Git.
@@ -77,14 +81,17 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest -v
-python -m emnist ~/Downloads/all_imagesfinal.npz --out results
+python -m emnist ~/Downloads/all_imagesfinal.npz --out results --bonus
 ```
+
+Omit `--bonus` to stay offline. With it, the 167 MiB decoder is downloaded once to `~/.cache/emnist/decoder.pkl` (or `--decoder PATH`; `EMNIST_DECODER` in the notebook), checked against a pinned SHA-256 and loaded with PyTorch's restricted loader. The notebook's Section 7 needs the same download.
 
 | Output | What to use it for |
 | --- | --- |
 | `results/rebuilt.npz` | Load the rebuilt images from `all_imagesfinal`. Each entry in `origin` points to the corresponding input row. |
 | `results/audit.npz` | Trace an individual image back to its proposed sources and inspect all three detector scores. |
 | `results/report.json` | Read the counts, training losses and simulation results from the CLI. |
+| `results/bonus.png` | The decoded hidden picture (with `--bonus`). |
 
 <details>
 <summary>How to read the audit file</summary>

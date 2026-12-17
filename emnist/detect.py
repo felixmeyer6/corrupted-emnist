@@ -33,6 +33,10 @@ def signatures(x):
         dim = (dense > 400) & (batch[:, 4:].max((1, 2)) < 230) & ~half
         binary = ((batch == 0) | (batch == 255)).all((1, 2))
         y[dim | binary] = 'other'
+        # Inside that group: one QR code and 256 tiles whose top rows are a bit header.
+        y[binary] = 'qr'
+        blocks = batch[:, 0:1, ::4].repeat(4, axis=2)
+        y[dim & (batch[:, :4] == blocks).all((1, 2))] = 'tile'
     return labels
 
 
