@@ -34,11 +34,13 @@ When we found an intact source elsewhere in the archive, it was already in the r
 
 ## Which detector worked best?
 
-We trained three models on the same 24,000 unlabelled images per run.
+We trained three models on the same 24,000 unlabelled images per run. We tuned both autoencoders on separate simulations and benchmarked only the selected versions.
 
-- The **dense autoencoder** compresses an image into 48 numbers. It ranks images by how hard they are to reconstruct.
-- The **convolutional autoencoder** uses the same bottleneck. Its filters learn local patterns such as strokes and curves.
+- The **dense autoencoder** compresses each image to 160 numbers. For 16 epochs, it learns to undo a small amount of noise we add to the input.
+- The **convolutional autoencoder** compresses each image to 96 numbers. It learns local patterns such as strokes and curves over eight epochs.
 - **Isolation Forest** looks for rare combinations of four features. We check for fractional pixels, high ink coverage, sharp white patches and large areas of pure white.
+
+After two warm-up epochs, we leave out the highest 4% of losses in each batch to limit the influence of possible anomalies. Both autoencoders flag images that are hard to reconstruct overall or have a sharp edge the model missed. We designed this edge measure to catch small rectangles.
 
 We simulated the five changes above. Each run used 100 targets, 100 blend partners and 2,000 controls. We kept shifted copies of test letters out of training. We chose the score cutoffs on separate simulations and froze them for both tests.
 
@@ -46,19 +48,21 @@ The harder test used smaller rectangles, weaker noise and rounded pixel values. 
 
 | Detector | Standard AP | Harder AP |
 | --- | ---: | ---: |
-| Dense autoencoder | 0.611 | 0.276 |
-| Convolutional autoencoder | 0.701 | 0.554 |
-| Isolation Forest | 1.000 | 0.810 |
+| Dense autoencoder (tuned) | 0.896 | 0.856 |
+| Convolutional autoencoder (tuned) | 0.903 | 0.846 |
+| Isolation Forest | 1.000 | 0.811 |
 
-**Why did the forest win?** Many changes leave simple traces. Averaging a white pixel and a black pixel gives 127.5. We deliberately gave the forest a feature that catches this. The controls also passed our earlier pixel checks, which may favour the forest.
+**Why did the forest win the standard test?** Many changes leave simple traces. Averaging a white pixel and a black pixel gives 127.5. We deliberately gave the forest a feature that catches this. The controls also passed our earlier pixel checks, which may favour the forest.
 
-Rounding blends removed that clue. The forest's AP on blends fell from 1.000 to 0.054. The convolutional model scored 0.141. It also had a slightly higher pooled ROC AUC on the harder test. The forest still led on mean AP and F1.
+**What changed on the harder test?** Rounding blends removed that clue. On rounded blends, the convolutional model scored 0.876 AP and the forest scored 0.063. On small rectangles, the forest scored 0.994 and the convolutional model scored 0.353.
+
+Both tuned autoencoders ranked anomalies better on average. At the cutoffs chosen on the standard simulations, the forest still had the highest F1 (0.890). Ranking and deciding which images to flag are different tasks.
 
 A misplaced stroke could leave all four features unchanged. A model that learns shapes might do better in that case. We cannot rank the detectors by true accuracy on the unlabelled archive.
 
 ## How well did recovery work?
 
-We tested recovery separately with the intact originals available among over 120,000 candidates. We found all 100 originals or pairs for each of the first four changes. With heavy Gaussian noise we recovered 95 of 100 exactly. Pixel RMSE fell from 115.6 to 6.3 grey levels. These results depend on having an intact source somewhere in the file.
+We tested recovery separately with the intact originals available among over 120,000 candidates. We found all 100 originals or pairs for each of the first four changes. With heavy Gaussian noise we recovered 92 of 100 exactly. Pixel RMSE fell from 115.0 to 9.2 grey levels. These results depend on having an intact source somewhere in the file.
 
 ## Run it yourself
 

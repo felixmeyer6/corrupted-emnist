@@ -97,9 +97,15 @@ out.mkdir(exist_ok=True)
 np.savez_compressed(out/'rebuilt.npz', all_imagesfinal=clean, origin=origin)""")
 md("""## 3) Anomaly detection models
 
-**Dense autoencoder.** We flatten the images into vectors of dimension 1,024 and use an autoencoder with a latent dimension of 48, trained with MSE. The intuition is that corrupted images should be harder to reconstruct, although this could also be the case for uncommon handwriting styles.
+We tuned both autoencoders on a separate set of simulated corruptions. We chose the settings with the highest mean average precision across the standard and harder simulations. We report only the tuned models.
 
-**Convolutional autoencoder.** Unlike the dense architecture, the CNN leverages the spatial structure of the images and can learn local patterns such as strokes and curves. We keep the same latent dimension of 48. Since an initial experiment with MSE failed to converge satisfactorily, we switched to binary cross-entropy and a lower learning rate. We still use reconstruction MSE as the anomaly score for both models. As such, we aren't strictly comparing architectures but also different training configurations.
+**Dense autoencoder.** We flatten each image into 1,024 pixels and compress it to 160 values. During training, we add a little Gaussian noise (standard deviation 0.04 on a scale from 0 to 1) and ask the model to reconstruct the image before we added noise. We train for 16 epochs.
+
+**Convolutional autoencoder.** The filters learn local patterns such as strokes and curves. We compress the image to 96 values and train for eight epochs without adding noise.
+
+**How we score an image.** A small white rectangle can disappear in the average reconstruction error. We therefore look at both the mean binary cross-entropy and the sharpest edge in the difference between the input and reconstruction. We average along three neighbouring pixels to reduce the effect of isolated errors.
+
+We put both measures on a common scale using the median and median absolute deviation of 4,000 training images. We keep the larger score. This edge measure is handcrafted, so the results reflect both the model and our scoring choices.
 
 **Isolation Forest.** The idea behind Isolation Forest is that anomalous observations should require fewer random splits to be isolated. We use four binary features:
 
@@ -110,13 +116,15 @@ md("""## 3) Anomaly detection models
 
 We engineered these features based on our exploration of the dataset and experiments with simulated corruptions. For instance, our initial white rectangle detection feature was also capturing thick handwriting strokes, hence the additional constraint on the edges.""")
 module('models', end='def fit(')
-md("""For each run, we train all three models on the same 24,000 unlabelled images. Both autoencoders are trained for eight epochs, and the Isolation Forest uses 120 trees with 1,024 samples per tree.""")
+md("""For each run, we train all three models on the same 24,000 unlabelled images. Isolation Forest uses 120 trees with 1,024 samples per tree.
+
+We train both autoencoders with binary cross-entropy and Adam (learning rate 0.002, batch size 256). After two epochs, we drop the 4% of images with the highest loss in each batch. This limits the influence of corrupted images, although we may also discard unusual handwriting.""")
 module('models', start='def fit(')
 md("""## 4) Evaluation protocol
 
 Since we don't have access to the original dataset, how can we evaluate our anomaly detectors? We simulate corruptions on images that appear to be clean. To avoid leakage between splits, we group images that are identical up to translation by removing their black margins, and keep each group within the same split.
 
-Each test set contains 100 target images, 100 blending partners and 2,000 control images. We apply each type of corruption to the same targets and repeat the experiment across three seeds (26, 27 and 28).
+We reserve one set for tuning and two more per seed for calibration and testing. Each test set contains 100 target images, 100 blending partners and 2,000 control images. We apply each type of corruption to the same targets and repeat the experiment across three seeds (26, 27 and 28).
 
 | Corruption | Standard test | Harder test |
 | --- | --- | --- |
@@ -137,16 +145,17 @@ runs = report['runs']
 np.savez_compressed(out/'audit.npz', labels=labels, first=first, sources=sources,
                     gap=gap, scores=scores, methods=METHODS)
 fig, axes = plt.subplots(1, 2, figsize=(9, 2.6))
-for ax, name, loss in zip(axes, METHODS, ['MSE', 'Cross-entropy']):
+for ax, name in zip(axes, METHODS):
     for run in runs:
-        ax.plot(range(1, 9), run['losses'][name], label=run['seed'])
-    ax.set(title=name, xlabel='Epoch', ylabel=loss)
+        losses = run['losses'][name]
+        ax.plot(range(1, len(losses)+1), losses, label=run['seed'])
+    ax.set(title=name, xlabel='Epoch', ylabel='Binary cross-entropy')
     ax.legend(frameon=False, fontsize=8)
 plt.tight_layout()
 plt.show()
 print('Inversion, rectangle, positive noise, blend and Gaussian noise')
 gallery({'Input': examples, **{name: reconstruct(net, examples)
-        for name, net in zip(METHODS, models[0])}}, 5)""")
+        for name, (net, _, _) in zip(METHODS, models[0])}}, 5)""")
 md("""## 5) Results
 
 Average precision (AP) measures how well the detector brings anomalies to the top of the list. We compute it separately for each change against 2,000 controls. Random ranking gives about 0.048. We average the five AP scores equally.
@@ -161,7 +170,7 @@ for setting in settings:
         values = [np.mean([r[setting][name][m] for r in runs]) for m in metrics]
         seconds = np.mean([r['seconds'][name] for r in runs])
         print(f'{name:18}', *(f'{v:9.3f}' for v in values), f'{seconds:8.2f}')
-print('Fit time is shared across tests. Conv AE device:', next(models[0][1].parameters()).device)
+print('Fit time is shared across tests. Conv AE device:', next(models[0][1][0].parameters()).device)
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 3.2), layout='constrained')
 for ax, setting, title in zip(axes, settings, ['Standard test', 'Harder test']):
@@ -175,19 +184,15 @@ for ax, setting, title in zip(axes, settings, ['Standard test', 'Harder test']):
         ax.text(j, i, f'{val:.3f}', ha='center', va='center',
                 color='white' if val > .6 else '#18283d')
 plt.show()""")
-md("""### Why did Isolation Forest win?
+md("""### Why did Isolation Forest win the standard test?
 
-We expected spatial information to help. It did. The convolutional autoencoder improved on the dense model, especially when we brightened the background. But the forest ranked all five standard changes perfectly.
-
-The changes left simple clues. A single half-integer pixel can give away a blend. A white rectangle often has a much sharper edge than a pen stroke. We chose the four features to capture clues like these. In our earlier checks, flagging an image whenever any feature was present worked just as well on the standard simulations. Much of the advantage comes from the features.
+The forest ranked all five standard changes perfectly. The changes left simple clues. A single half-integer pixel can give away a blend. A white rectangle often has a much sharper edge than a pen stroke. We chose the four features to capture clues like these. In our earlier checks, flagging an image whenever any feature was present worked just as well on the standard simulations. Much of the advantage comes from the features.
 
 ### What changes when the task gets harder?
 
-Rounding a blend barely changes its appearance. Yet the forest's AP fell from 1.000 to about 0.054. The convolutional model reached about 0.14 on rounded blends. It did better here, although both struggled.
+Rounding a blend barely changes its appearance, but it removes the fractional pixels that gave it away. Both autoencoders ranked rounded blends much better than the forest. The extra grey pixels in a blend may be enough to explain this advantage. We cannot conclude that the models recognised two overlapping letters. The forest still had a clear advantage on small white rectangles.
 
-The forest still led on mean AP and F1. The convolutional model had a slightly higher pooled ROC AUC on the harder test. These metrics answer different questions. A model can rank many anomalies above ordinary letters and still make mistakes at the top of the list.
-
-A misplaced stroke could leave all four features unchanged. A model that learns spatial structure might then have an advantage. We would need another test to find out.""")
+On the harder test, both autoencoders led on mean AP. The forest had the highest F1 at the thresholds we chose on standard simulations. AP measures ranking across thresholds, while F1 depends on where we set the cutoff.""")
 md("""### Where do the models disagree on the supplied file?
 
 We use the first run's thresholds. For each model we show five handwriting candidates it flagged that at least one other model missed. We cannot tell which model was right from these scores alone.""")
@@ -224,9 +229,9 @@ The last two rows above show the 12 cases we left unresolved. These were three b
 Why does the rebuilt file have **121,599 images**? We started with 129,544 images that passed our checks, removed 7,948 exact repeats and added the three letters we inverted inside their padding. When we recovered a letter by finding it elsewhere in the file, we already had that copy. Adding it again would give it extra weight.""")
 md("""## Conclusion
 
-The forest was our best detector on average precision for these simulations. Its strength was how closely the four features matched the changes we found. Rounding the blends exposed the cost of relying on those clues.
+Isolation Forest won on the standard test. Both tuned autoencoders ranked anomalies better on average on the harder test. We designed the four features around the changes we found. Rounding the blends exposed the cost of relying on those clues.
 
-Repeated letters made recovery possible. We recovered 95 of 100 heavily noisy images exactly when we knew the sources were available. On the supplied file we have no such guarantee. We would next test how well a denoising model can restore a letter after removing all copies of its source.
+Repeated letters made recovery possible. We recovered 92 of 100 heavily noisy images exactly when we knew the sources were available. On the supplied file we have no such guarantee. We would next test how well a denoising model can restore a letter after removing all copies of its source.
 
 We believe a few carefully chosen features can be enough to reverse-engineer the simple manipulations used in this exercise. In real-world images, it is much harder to anticipate every type of anomaly. For instance, a misplaced stroke could leave all four of our features unchanged. A convolutional autoencoder may be better suited to detecting such anomalies because it can learn how strokes usually fit together.""")
 nb.write(book, 'ThevarajaBaumelouMeyer.ipynb')

@@ -16,16 +16,18 @@ def family(image):
     return bytes(patch.shape) + blake2b(patch.tobytes(), digest_size=16).digest()
 
 
-def split(keys, base, rng, n=100, size=24000):
+def split(keys, base, n=100):
+    rng = np.random.default_rng(2107)
     # One row per test family. Exclude all shifted copies from training.
     unique = {}
     for i in rng.permutation(base):
         unique.setdefault(keys[i], i)
     # Each split needs n targets, n blend partners and 20n controls.
-    held = rng.choice(list(unique.values()), 44*n, replace=False)
-    excluded = {keys[i] for i in held}
+    # Reserve the first group for tuning and two per run for calibration and testing.
+    held = rng.choice(list(unique.values()), 7*22*n, replace=False).reshape(7, 22*n)
+    excluded = {keys[i] for i in held.ravel()}
     pool = [i for i, key in enumerate(keys) if key not in excluded]
-    return rng.choice(pool, size, replace=False), held[:22*n], held[22*n:]
+    return pool, held
 
 
 def inject(ref, partners, rng, hard=False):
@@ -123,9 +125,11 @@ def recovery_metrics(x, base, ids, other, injected):
 def experiment(x, base):
     keys = [family(row) for row in x]
     runs = []
-    for seed in (26, 27, 28):
-        rng = np.random.default_rng(seed)
-        train, calibration, test = split(keys, base, rng)
+    pool, held = split(keys, np.sort(base))
+    for i, seed in enumerate((26, 27, 28)):
+        rng = np.random.default_rng(8200 + seed)
+        train = rng.choice(pool, 24000, replace=False)
+        calibration, test = held[1+2*i:3+2*i]
         models, losses, seconds = fit(x[train], seed)
         cal = inject(x[calibration[:100]], x[calibration[100:200]], rng)
         # Calibrate once and keep the same cutoffs for the harder test.

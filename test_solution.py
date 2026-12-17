@@ -4,7 +4,7 @@ import numpy as np
 from emnist.detect import signatures, find_boxes
 from emnist.recover import pairs, uniform_match, noisy_match
 from emnist.evaluate import family, split, inject, thresholds
-from emnist.models import features, dense_ae, conv_ae, reconstruct
+from emnist.models import features, dense_ae, conv_ae, reconstruct, errors
 
 
 class DetectionTests(unittest.TestCase):
@@ -19,11 +19,23 @@ class DetectionTests(unittest.TestCase):
         np.testing.assert_array_equal(features(x), np.vstack([np.eye(4), np.zeros(4)]))
 
     def test_family_split(self):
-        keys = [i // 2 for i in range(160)]
-        parts = split(keys, np.arange(160), np.random.default_rng(42), n=1, size=24)
-        train, cal, test = [{keys[i] for i in indices} for indices in parts]
-        self.assertEqual(len(cal | test), 44)
-        self.assertFalse(train & (cal | test))
+        keys = [i // 2 for i in range(400)]
+        pool, held = split(keys, np.arange(400), n=1)
+        families = {keys[i] for i in held.ravel()}
+        self.assertEqual(held.shape, (7, 22))
+        self.assertEqual(len(families), held.size)
+        self.assertFalse(families & {keys[i] for i in pool})
+
+    def test_edge_error(self):
+        # A constant reconstruction misses the rectangle but has no edges itself.
+        model = dense_ae()
+        for parameter in model.parameters():
+            parameter.detach().zero_()
+        x = np.zeros((2, 32, 32), dtype='f')
+        x[1, 5:8, 5:8] = 255
+        loss, edge = errors(model, x).T
+        np.testing.assert_allclose(loss[0], loss[1])
+        np.testing.assert_allclose(edge, [0, 1])
 
     def test_rounding(self):
         a = np.zeros((3, 32, 32), dtype='f')
